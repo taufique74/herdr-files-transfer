@@ -10,7 +10,7 @@ Search loaded paths, create files and folders, and transfer files in the Herdr D
 
 Use **+** in the Files header to create an empty file or folder at the root, or right-click a folder to create an item there. Creation uses the machine shown in Files and refuses to replace an existing item.
 
-On a remote machine, the context menu also offers **Upload here…** on a folder or the header and **Download to Mac** on a file. Transfers show progress in Files and report completion in a toast.
+Right-click a file to open its Herdr preview, copy its path or choose **Delete…**. Deletion is permanent and requires confirmation with the file and machine shown. For a remote file choose **Download to Mac**. For a local file on macOS choose **Copy to Downloads**. On a remote machine, the context menu offers **Upload here…** on a folder or the header. Transfers show progress in Files and report completion in a toast.
 
 ## How it behaves
 
