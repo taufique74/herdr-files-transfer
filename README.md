@@ -15,4 +15,4 @@ In Herdr, use **Duplicate layout** to make a personal layout, then follow the in
 
 ## Source
 
-Source: `file-transfer/` in [taufique74/herdr-mods](https://github.com/taufique74/herdr-mods) at revision `8ba2b26c8f451d1b7141816c930d81ebc15f0c0b`. Apply changes to the shared source and this standalone repository in the same task.
+Source: `file-transfer/` in [taufique74/herdr-mods](https://github.com/taufique74/herdr-mods) at revision `7a0f44d7ce5fe121da18b398c2c42fe9351ef371`. Apply changes to the shared source and this standalone repository in the same task.

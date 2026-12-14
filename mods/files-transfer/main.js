@@ -2,7 +2,8 @@
 // A lazy file browser for the focused pane's folder, with bounded read-only previews.
 import { View, div, svg } from "gpui-kit";
 import { checking, openOverlay } from "herdr";
-import { jobLabel, lastUpload, queue, renderMenu, work } from "./actions.js";
+import { Input, InputState } from "gpui-base";
+import { createItem, takeChoice, jobLabel, lastUpload, queue, renderMenu, work } from "./actions.js";
 import { v_flex, h_flex, Editor, EditorState } from "gpui-base";
 import { spaces, panes, focused, exec, readTextFile, watchFolder, theme, settings, window, props } from "herdr";
 
@@ -86,6 +87,11 @@ async function directory(path, on) {
   return out;
 }
 
+function focusKey() {
+  const f = focused();
+  return JSON.stringify([f?.space, f?.tab, f?.pane, f?.terminal]);
+}
+
 export default class Files extends View {
   init(_props, cx) {
     if (props()?.menu) return;
@@ -94,7 +100,18 @@ export default class Files extends View {
       return;
     }
     this.saved = new Map();
+    this.search = InputState.new({ placeholder: "Search loaded paths…" });
+    this.search.on("change", (_e, cx) => cx.notify());
+    this.name = InputState.new({ placeholder: "Name" });
+    this.name.on("submit", (_e, cx) => this.create(cx));
     if (!checking()) cx.timer.every(150, cx => {
+      const choice = takeChoice(this.context?.menuToken);
+      if (choice && choice.focus === focusKey() && this.current(this.context) && !this.form?.busy) {
+        this.form = { choice, context: this.context };
+        this.name.set_value("");
+        this.name.focus();
+        cx.notify();
+      }
       const label = jobLabel(), uploaded = lastUpload();
       if (label !== this.transferLabel) {
         this.transferLabel = label;
@@ -107,7 +124,7 @@ export default class Files extends View {
     });
     this.entries = new Map(); this.folders = new Set(); this.pending = new Set(); this.marks = {};
     this.refresh(cx);
-    cx.timer.every(500, cx => this.refreshIfDue(cx));
+    if (!checking()) cx.timer.every(500, cx => this.refreshIfDue(cx));
   }
 
   refreshIfDue(cx) {
@@ -148,8 +165,10 @@ export default class Files extends View {
 
   async loadFolder(path, context) {
     const { on, cwd: root } = context;
+    const revision = context.revisions?.get(path);
     const entries = await directory(path ? under(root, path) : root, on);
     if (!this.current(context) || (path && !this.folders.has(path))) return;
+    if (revision !== context.revisions?.get(path)) return;
     const used = [...this.entries.entries()].filter(([p]) => p !== path).reduce((n, [, e]) => n + e.length, 0);
     this.entries.set(path, entries.slice(0, Math.max(0, Math.min(PER_FOLDER, TOTAL - used))).sort((a, b) => Number(b.dir) - Number(a.dir) || a.name.localeCompare(b.name)));
     if (entries.length > PER_FOLDER || used + entries.length > TOTAL) this.limited = true;
@@ -159,6 +178,7 @@ export default class Files extends View {
     const { cwd, on } = location(), next = key();
     const visiting = next !== this.context?.key;
     if (visiting) {
+      this.form = null;
       if (this.context) {
         this.saved.set(this.context.key, { folders: this.folders, file: this.file });
         this.context.watch?.pending?.cancel();
@@ -269,17 +289,63 @@ export default class Files extends View {
     });
   }
 
+  create(cx) {
+    const form = this.form;
+    if (!form || form.busy || checking()) return;
+    const { choice, context } = form, name = this.name.value();
+    const current = () => this.form === form && this.current(context) && choice.focus === focusKey();
+    if (!current()) return;
+    const windows = !choice.on && window()?.platform === "windows" && !settings()?.wsl;
+    form.busy = true;
+    form.error = null;
+    cx.notify();
+    cx.spawn(async cx => {
+      try {
+        if (!await createItem(choice, name, windows, current) || !current()) return;
+        this.form = null;
+        const path = choice.relative;
+        (context.revisions ??= new Map()).set(path, {});
+        if (path) this.folders.add(path);
+        await this.loadFolder(path, context);
+      } catch (error) {
+        if (current()) form.error = String(error);
+        else if (this.current(context) && choice.focus === focusKey() && !this.form)
+          this.error = "Created item, but refresh failed. " + error;
+      } finally {
+        form.busy = false;
+        if (this.current(context)) cx.notify();
+      }
+    });
+  }
+
+  creationForm(t) {
+    const { choice, busy, error } = this.form;
+    const button = (label, click) => div().id(label).cursor_pointer().text_color(t.accent).on_click(click).child(label);
+    return v_flex().flex_none().gap(5).p(8)
+      .child(div().truncate().child("New " + choice.kind + " in " + (choice.on || "local") + " · " + choice.path))
+      .child(busy ? div().child("Creating…") : h_flex().h(30).gap(8).items_center()
+        .child(Input.new(this.name).flex_1().min_w(0).h_full().bg(t.background))
+        .child(button("Create", (_e, cx) => this.create(cx)))
+        .child(button("Cancel", (_e, cx) => { this.form = null; cx.notify(); })))
+      .when(Boolean(error), row => row.child(div().text_size(12).text_color(t.ansi1).child(error)));
+  }
+
   transferRequest(kind, path) {
     if (!checking() && this.on && this.root && this.current(this.context) && window()?.platform === "macos")
       return { kind, path, on: this.on, key: this.context.key };
     return null;
   }
 
-  transferMenu(kind, path, cx) {
-    const menu = this.transferRequest(kind, path);
-    if (!menu) return;
+  transferMenu(kind, relative, context, cx) {
+    if (checking() || !context.cwd || !this.current(context)) return;
+    const path = relative ? under(context.cwd, relative) : context.cwd;
+    const request = this.transferRequest(kind, path);
+    if (!request && kind === "download") return;
+    const token = context.menuToken = Math.random().toString(36);
+    const menu = { kind: "create", path, on: context.on, key: context.key, ...request, relative, token, focus: focusKey() };
     cx.stop_propagation();
-    openOverlay({ mod: "files-transfer", kind: "popup", width: 170, height: 38, props: { menu } });
+    const height = menu.kind === "download" ? 38 : menu.kind === "upload" ? 98 : 68;
+    openOverlay({ mod: "files-transfer", kind: "popup", width: 170, height, props: { menu } });
   }
 
   drop(paths, dir, cx) {
@@ -289,21 +355,34 @@ export default class Files extends View {
     queue({ ...request, paths });
   }
 
-  rows(prefix, depth, out, t, canTransfer) {
+  tree(t) {
+    const query = this.search.value().toLowerCase();
+    const rows = this.rows("", 0, [], t, Boolean(this.transferRequest("upload", this.root)), query);
+    if (query) {
+      const label = rows.length > 150 ? "First 150 matches in loaded paths" :
+        rows.length ? "Matches in loaded paths" : "No matches in loaded paths";
+      rows.length = Math.min(rows.length, 150);
+      rows.unshift(div().p(6).text_size(11).text_color(t.dim).child(label));
+    }
+    return rows;
+  }
+
+  rows(prefix, depth, out, t, canTransfer, query) {
+    const context = this.context;
     if (out.length >= TOTAL || depth > 40) return out;
     for (const entry of this.entries.get(prefix) ?? []) {
-      if (out.length >= TOTAL) break;
+      if (out.length >= (query ? 151 : TOTAL)) break;
       const path = prefix ? `${prefix}/${entry.name}` : entry.name, open = this.folders.has(path), mark = this.marks[under(this.root, path)];
-      out.push(h_flex().id(`file-${path}`).h(28).flex_none().pl(8 + depth * 18).pr(8).gap(7).items_center().rounded(7).cursor_pointer().hover(s => s.bg(t.hover))
+      if (!query || path.toLowerCase().includes(query)) out.push(h_flex().id(`file-${path}`).h(28).flex_none().pl(query ? 8 : 8 + depth * 18).pr(8).gap(7).items_center().rounded(7).cursor_pointer().hover(s => s.bg(t.hover))
         .on_click((_e, cx) => entry.dir ? this.toggle(path, cx) : this.show(path, cx))
-        .when(canTransfer, el => el
-          .on_mouse_down("right", (_e, cx) => this.transferMenu(entry.dir ? "upload" : "download", under(this.root, path), cx))
-          .when(entry.dir, row => row.on_drop((e, cx) => this.drop(e.paths, under(this.root, path), cx))))
+        .when(entry.dir || canTransfer, el => el
+          .on_mouse_down("right", (_e, cx) => this.transferMenu(entry.dir ? "upload" : "download", path, context, cx))
+          .when(entry.dir && canTransfer, row => row.on_drop((e, cx) => this.drop(e.paths, under(this.root, path), cx))))
         .child(entry.dir ? svg(`mods/files/chevron-${open ? "down" : "right"}.svg`).size(12).flex_none().text_color(t.dim) : div().w(12).flex_none())
         .child(svg(`mods/files/${entry.dir ? "folder" : "file"}.svg`).size(14).flex_none().text_color(t.muted))
-        .child(div().flex_1().min_w(0).truncate().child(entry.name))
+        .child(div().flex_1().min_w(0).truncate().child(query ? path : entry.name))
         .when(Boolean(mark), el => el.child(div().text_size(11).text_color(mark === "A" ? t.ansi2 : mark === "D" || mark === "U" ? t.ansi1 : t.blocked).child(mark))));
-      if (entry.dir && open) this.rows(path, depth + 1, out, t, canTransfer);
+      if (entry.dir && open) this.rows(path, depth + 1, out, t, canTransfer, query);
     }
     return out;
   }
@@ -313,7 +392,8 @@ export default class Files extends View {
     if (config?.menu) return renderMenu(config.menu, key);
     if (config?.transferWorker) return div();
     if (key() !== this.context?.key) this.refresh(cx);
-    else this.refreshIfDue(cx);
+    const context = this.context;
+    if (this.form && this.form.choice.focus !== focusKey()) this.form = null;
     const t = theme();
     const font = this.code ? settings() : null;
     const bare = props()?.bare === true;
@@ -321,14 +401,18 @@ export default class Files extends View {
       .when(!bare, el => el.rounded(10).bg(t.background).border_1().border_color(t.border))
       .child(h_flex().id("files-header").h(bare ? 32 : 42).flex_none().px(14).gap(8).items_center()
         .when(Boolean(this.transferRequest("upload", this.root)), el => el
-          .on_mouse_down("right", (_e, cx) => this.transferMenu("upload", this.root, cx))
+          .on_mouse_down("right", (_e, cx) => this.transferMenu("upload", "", context, cx))
           .on_drop((e, cx) => this.drop(e.paths, this.root, cx)))
         .when(bare, el => el.text_size(12.5))
         .when(!bare, el => el.border_b(1).border_color(t.border))
         .when(Boolean(this.file), el => el.child(div().id("files-back").w(20).cursor_pointer().text_color(t.muted).on_click((_e, cx) => { this.show(null); cx.notify(); }).child("←")))
         .child((bare ? div().font_medium() : div().font_semibold()).child("Files"))
+        .when(Boolean(this.root), el => el.child(div().id("files-new").w(20).cursor_pointer().text_size(18)
+          .on_click((_e, cx) => this.transferMenu("create", "", context, cx)).child("+")))
         .child(div().flex_1().min_w(0).truncate().text_right().text_size(bare ? 12.5 : 12).text_color(t.dim).child(this.file ?? this.root?.split(/[\\/]/).pop() ?? "")))
-      .when(!this.file, el => el.child(v_flex().id("files-tree").flex_1().min_h(0).overflow_y_scrollbar().p(6).children(this.rows("", 0, [], t, Boolean(this.transferRequest("upload", this.root))))
+      .when(Boolean(this.form), el => el.child(this.creationForm(t)))
+      .when(!this.file, el => el.child(Input.new(this.search).h(30).flex_none().px(10).bg(t.background).text_color(t.foreground)))
+      .when(!this.file, el => el.child(v_flex().id("files-tree").flex_1().min_h(0).overflow_y_scrollbar().p(6).children(this.tree(t))
         .when(Boolean(this.transferRequest("upload", this.root)), row => row
           .on_drop((e, cx) => this.drop(e.paths, this.root, cx)))
         .when(Boolean(this.error) || !this.entries.get("")?.length, el => el.child(div().p(8).text_size(12).text_color(t.dim).child(this.error || (this.loading ? "Loading files…" : this.root ? "No files" : "No folder"))))

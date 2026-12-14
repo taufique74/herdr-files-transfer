@@ -1,12 +1,16 @@
 # Files Transfer
 
-Upload or download files from the existing Herdr Desktop Files browser when working on a remote machine.
+Search loaded paths, create files and folders, and transfer files in the Herdr Desktop Files browser.
 
 ![Files Transfer in Herdr Desktop](preview.png)
 
 ## What you see
 
-The Files tree keeps its normal navigation and preview. A context menu offers **Upload here…** on a folder or on the header and **Download to Mac** on a file. Transfers show progress in Files and report completion in a toast.
+**Search loaded paths** filters filenames and relative paths from the directories the tree has already loaded. Open a folder to include its contents. Typing uses the existing listing in memory and makes no filesystem or network requests.
+
+Use **+** in the Files header to create an empty file or folder at the root, or right-click a folder to create an item there. Creation uses the machine shown in Files and refuses to replace an existing item.
+
+On a remote machine, the context menu also offers **Upload here…** on a folder or the header and **Download to Mac** on a file. Transfers show progress in Files and report completion in a toast.
 
 ## How it behaves
 
@@ -28,4 +32,4 @@ Requires macOS, Herdr Core and a connected remote with a POSIX shell, gzip, base
 
 ## Done when
 
-Run `herdr-app check ~/.config/herdr-app/mods/files-transfer`. On a disposable remote folder, upload a sample file, download it and compare its bytes. Repeat with a filename collision and verify both files still exist.
+Run `herdr-app check ~/.config/herdr-app/mods/files-transfer`. In a disposable folder, create a file and a subfolder, verify a duplicate name is rejected, then verify search finds the new paths once the relevant folders are open. On a disposable remote folder, upload a sample file, download it and compare its bytes. Repeat with a filename collision and verify both files still exist.
