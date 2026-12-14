@@ -2,6 +2,8 @@
 
 Upload or download files from the existing Herdr Desktop Files browser when working on a remote machine.
 
+![Files Transfer in Herdr Desktop](preview.png)
+
 ## What you see
 
 The Files tree keeps its normal navigation and preview. A context menu offers **Upload here…** on a folder or on the header and **Download to Mac** on a file. Transfers show progress in Files and report completion in a toast.
